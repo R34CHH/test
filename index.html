@@ -1,0 +1,866 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dark-Activated LED Circuit Emulator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #0b1120;
+            color: #e2e8f0;
+        }
+
+        /* Animated current flow dashes */
+        @keyframes flowForward {
+            from { stroke-dashoffset: 24; }
+            to { stroke-dashoffset: 0; }
+        }
+
+        .current-path {
+            fill: none;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            stroke-dasharray: 5 19;
+            animation: flowForward var(--flow-speed, 1s) linear infinite;
+            opacity: var(--flow-opacity, 0);
+            transition: opacity 0.25s ease;
+            pointer-events: none;
+        }
+
+        .current-path.paused {
+            animation-play-state: paused;
+            opacity: 0 !important;
+        }
+
+        /* Subtle grid pattern for the workbench card */
+        .workbench-bg {
+            background-color: #131c31;
+            background-image:
+                radial-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px),
+                radial-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+            background-size: 24px 24px;
+            background-position: 0 0, 12px 12px;
+        }
+
+        /* Custom Range Sliders */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+            cursor: pointer;
+        }
+
+        input[type="range"]::-webkit-slider-runnable-track {
+            height: 8px;
+            border-radius: 9999px;
+            background: #334155;
+        }
+
+        input[type="range"].light-slider::-webkit-slider-runnable-track {
+            background: linear-gradient(90deg, #0f172a 0%, #3b82f6 35%, #f59e0b 70%, #fef08a 100%);
+            border: 1px solid #475569;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #f8fafc;
+            border: 3px solid #38bdf8;
+            margin-top: -6px;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+            transition: transform 0.1s ease;
+        }
+
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.12);
+        }
+
+        input[type="range"].light-slider::-webkit-slider-thumb {
+            border-color: #f59e0b;
+        }
+
+        /* Reliable HTML/CSS Dark-Room Overlay with Spotlight Cutout around LED */
+        #dark-room-overlay {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            border-radius: 0.75rem;
+            transition: opacity 0.18s ease-out, background 0.18s ease-out;
+            z-index: 10;
+        }
+
+        /* Bright warm red-white LED glow pool sitting above the darkness overlay */
+        #led-spotlight-glow {
+            position: absolute;
+            pointer-events: none;
+            border-radius: 50%;
+            /* Centered directly on LED SVG coordinates (465/960 = 48.4%, 155/440 = 35.2%) */
+            left: 48.44%;
+            top: 35.23%;
+            width: 34%;
+            aspect-ratio: 1 / 1;
+            transform: translate(-50%, -50%) scale(1);
+            background: radial-gradient(circle,
+                rgba(255, 245, 245, 0.92) 0%,
+                rgba(255, 100, 100, 0.65) 16%,
+                rgba(239, 68, 68, 0.34) 38%,
+                rgba(185, 28, 28, 0.12) 64%,
+                rgba(127, 29, 29, 0) 100%
+            );
+            mix-blend-mode: screen;
+            opacity: 0;
+            transition: opacity 0.16s ease-out, transform 0.16s ease-out;
+            z-index: 12;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans antialiased">
+
+    <!-- Header Bar -->
+    <header class="border-b border-slate-800 bg-slate-900/95 backdrop-blur sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-red-500 to-amber-500 flex items-center justify-center shadow-lg shadow-red-500/20">
+                    <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-base sm:text-lg font-bold tracking-tight text-white leading-tight">
+                        Dark-Activated LED Circuit Emulator
+                    </h1>
+                    <p class="text-xs text-slate-400">
+                        NPN Transistor Voltage-Divider Night Light • Interactive Breadboard
+                    </p>
+                </div>
+            </div>
+
+            <button id="btn-power" type="button"
+                class="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-all bg-emerald-500/15 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/25 active:scale-95">
+                <span id="power-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+                <span id="power-label">9V BATTERY: ON</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 flex flex-col gap-5">
+
+        <!-- Main Stage Card -->
+        <div class="rounded-2xl border border-slate-800 workbench-bg shadow-2xl overflow-hidden">
+            <!-- Stage Top Bar -->
+            <div class="px-4 py-2.5 bg-slate-900/80 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-2 text-slate-300">
+                    <span class="font-mono text-slate-400">VIEW:</span>
+                    <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-medium">Tinkercad Breadboard Layout</span>
+                </div>
+                <span id="room-status-pill" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium">
+                    <span id="room-status-icon">☀️</span>
+                    <span id="room-status-text">Bright Room (85%)</span>
+                </span>
+            </div>
+
+            <!-- Responsive SVG Container with CSS Dark-Room Overlay -->
+            <div class="p-3 sm:p-5 flex items-center justify-center">
+                <div id="circuit-stage" class="relative w-full max-w-5xl rounded-xl overflow-hidden shadow-2xl bg-[#e8edf2]">
+                    <svg id="circuit-svg" viewBox="0 0 960 440" xmlns="http://www.w3.org/2000/svg"
+                         style="width:100%;height:auto;display:block;min-height:320px;" class="select-none">
+                        <defs>
+                            <!-- Drop shadow for breadboard and 9V battery -->
+                            <filter id="drop-shadow" x="-10%" y="-10%" width="125%" height="125%">
+                                <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#020617" flood-opacity="0.35"/>
+                            </filter>
+
+                            <!-- Resistor ceramic body gradient -->
+                            <linearGradient id="resistor-body" x1="0" y1="0" x2="1" y2="0">
+                                <stop offset="0%" stop-color="#d6b48a"/>
+                                <stop offset="45%" stop-color="#f3d9b1"/>
+                                <stop offset="100%" stop-color="#b58d5e"/>
+                            </linearGradient>
+
+                            <!-- 9V Battery gradients -->
+                            <linearGradient id="batt-copper" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stop-color="#f59e0b"/>
+                                <stop offset="30%" stop-color="#d97706"/>
+                                <stop offset="100%" stop-color="#92400e"/>
+                            </linearGradient>
+                            <linearGradient id="batt-black" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stop-color="#334155"/>
+                                <stop offset="35%" stop-color="#1e293b"/>
+                                <stop offset="100%" stop-color="#0f172a"/>
+                            </linearGradient>
+
+                            <!-- Sun glow behind LDR -->
+                            <radialGradient id="sun-glow" cx="50%" cy="50%" r="50%">
+                                <stop offset="0%" stop-color="#fef08a" stop-opacity="0.9"/>
+                                <stop offset="50%" stop-color="#facc15" stop-opacity="0.35"/>
+                                <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+                            </radialGradient>
+
+                            <!-- LED inner dome glow -->
+                            <radialGradient id="led-glow-grad" cx="50%" cy="50%" r="50%">
+                                <stop offset="0%" stop-color="#ffffff" stop-opacity="1"/>
+                                <stop offset="25%" stop-color="#fca5a5" stop-opacity="0.9"/>
+                                <stop offset="55%" stop-color="#ef4444" stop-opacity="0.5"/>
+                                <stop offset="100%" stop-color="#ef4444" stop-opacity="0"/>
+                            </radialGradient>
+                        </defs>
+
+                        <!-- Light workbench backdrop -->
+                        <rect x="0" y="0" width="960" height="440" fill="#e8edf2"/>
+
+                        <!-- ================== BREADBOARD BASE ================== -->
+                        <g id="breadboard" filter="url(#drop-shadow)">
+                            <!-- Main Plastic Body -->
+                            <rect x="44" y="57" width="584" height="326" rx="8" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="2"/>
+                            <!-- Top & Bottom Power Rail Strips -->
+                            <rect x="44" y="57" width="584" height="58" rx="8" fill="#ffffff"/>
+                            <rect x="44" y="325" width="584" height="58" rx="8" fill="#ffffff"/>
+                            <!-- Center Trench -->
+                            <rect x="44" y="213" width="584" height="14" fill="#d1d5db"/>
+                            <line x1="44" y1="213" x2="628" y2="213" stroke="#9ca3af" stroke-width="1"/>
+                            <line x1="44" y1="227" x2="628" y2="227" stroke="#ffffff" stroke-width="1"/>
+
+                            <!-- Top Rail Stripes: (-) Blue/Black and (+) Red -->
+                            <line x1="68" y1="68" x2="604" y2="68" stroke="#1e293b" stroke-width="2.5"/>
+                            <line x1="68" y1="104" x2="604" y2="104" stroke="#dc2626" stroke-width="2.5"/>
+                            <text x="54" y="72" font-family="JetBrains Mono" font-size="14" font-weight="700" fill="#1e293b">−</text>
+                            <text x="611" y="72" font-family="JetBrains Mono" font-size="14" font-weight="700" fill="#1e293b">−</text>
+                            <text x="54" y="108" font-family="JetBrains Mono" font-size="14" font-weight="700" fill="#dc2626">+</text>
+                            <text x="611" y="108" font-family="JetBrains Mono" font-size="14" font-weight="700" fill="#dc2626">+</text>
+
+                            <!-- Bottom Rail Stripes: (-) Blue/Black and (+) Red -->
+                            <line x1="68" y1="336" x2="604" y2="336" stroke="#1e293b" stroke-width="2.5"/>
+                            <line x1="68" y1="372" x2="604" y2="372" stroke="#dc2626" stroke-width="2.5"/>
+                            <text x="54" y="340" font-family="JetBrains Mono" font-size="14" font-weight="700" fill="#1e293b">−</text>
+                            <text x="611" y="340" font-family="JetBrains Mono" font-size="14" font-weight="700" fill="#1e293b">−</text>
+                            <text x="54" y="376" font-family="JetBrains Mono" font-size="14" font-weight="700" fill="#dc2626">+</text>
+                            <text x="611" y="376" font-family="JetBrains Mono" font-size="14" font-weight="700" fill="#dc2626">+</text>
+
+                            <!-- Row Labels (j-f top, e-a bottom) -->
+                            <g font-family="JetBrains Mono" font-size="10.5" font-weight="600" fill="#64748b" text-anchor="middle">
+                                <text x="60" y="137">j</text><text x="612" y="137">j</text>
+                                <text x="60" y="154">i</text><text x="612" y="154">i</text>
+                                <text x="60" y="171">h</text><text x="612" y="171">h</text>
+                                <text x="60" y="188">g</text><text x="612" y="188">g</text>
+                                <text x="60" y="205">f</text><text x="612" y="205">f</text>
+
+                                <text x="60" y="241">e</text><text x="612" y="241">e</text>
+                                <text x="60" y="258">d</text><text x="612" y="258">d</text>
+                                <text x="60" y="275">c</text><text x="612" y="275">c</text>
+                                <text x="60" y="292">b</text><text x="612" y="292">b</text>
+                                <text x="60" y="309">a</text><text x="612" y="309">a</text>
+                            </g>
+
+                            <!-- Breadboard holes & column numbers populated by JS -->
+                            <g id="breadboard-holes"></g>
+                        </g>
+
+                        <!-- ================== 9V BATTERY & SNAP CONNECTOR ================== -->
+                        <g id="battery-9v" filter="url(#drop-shadow)">
+                            <rect x="742" y="155" width="68" height="130" rx="6" fill="url(#batt-copper)"/>
+                            <rect x="806" y="155" width="128" height="130" rx="8" fill="url(#batt-black)"/>
+                            <text x="872" y="236" font-family="Inter" font-size="44" font-weight="700" fill="#e2e8f0" text-anchor="middle" transform="rotate(-90 872 220)">9V</text>
+                            <circle cx="764" cy="191" r="10" fill="none" stroke="#451a03" stroke-width="2" opacity="0.65"/>
+                            <text x="764" y="196" font-family="JetBrains Mono" font-size="14" font-weight="700" fill="#451a03" text-anchor="middle">+</text>
+                            <circle cx="764" cy="249" r="10" fill="none" stroke="#451a03" stroke-width="2" opacity="0.65"/>
+                            <text x="764" y="254" font-family="JetBrains Mono" font-size="14" font-weight="700" fill="#451a03" text-anchor="middle">−</text>
+                            <!-- Metal Terminals -->
+                            <rect x="722" y="173" width="20" height="36" rx="3" fill="#94a3b8" stroke="#64748b" stroke-width="1"/>
+                            <rect x="722" y="231" width="20" height="36" rx="3" fill="#94a3b8" stroke="#64748b" stroke-width="1"/>
+                            <!-- Black Snap Connector -->
+                            <rect x="708" y="163" width="16" height="114" rx="4" fill="#1e293b"/>
+                            <rect x="702" y="205" width="8" height="8" rx="2" fill="#dc2626"/>
+                            <rect x="702" y="227" width="8" height="8" rx="2" fill="#334155"/>
+                        </g>
+
+                        <!-- ================== PHYSICAL JUMPER WIRES ================== -->
+                        <g id="wires-physical" stroke-linecap="round" stroke-linejoin="round" fill="none">
+                            <!-- Battery (+) Red Wire to Top (+) Rail col 30 -->
+                            <path d="M 702 209 C 668 209, 646 131, 594 95" stroke="#dc2626" stroke-width="4.5"/>
+                            <!-- Battery (-) Black Wire to Bottom (-) Rail col 30 -->
+                            <path d="M 702 231 C 668 231, 646 305, 594 347" stroke="#1e293b" stroke-width="4.5"/>
+
+                            <!-- Top (+) Rail col 7 down to R1 top leg (j7) -->
+                            <line x1="186" y1="95" x2="186" y2="134" stroke="#dc2626" stroke-width="4"/>
+
+                            <!-- Voltage divider node (f7 -> e7) and Red Jumper to Transistor Base (f14) -->
+                            <path d="M 186 202 L 186 238" stroke="#dc2626" stroke-width="4"/>
+                            <path d="M 186 212 L 310 202" stroke="#dc2626" stroke-width="4"/>
+
+                            <!-- LDR bottom leg (a7 -> b8) Black wire to Bottom (-) Rail col 8 -->
+                            <path d="M 186 306 L 186 314 L 204 314" stroke="#1e293b" stroke-width="3.5"/>
+                            <line x1="204" y1="289" x2="204" y2="347" stroke="#1e293b" stroke-width="4"/>
+
+                            <!-- Transistor Emitter (E, col 15 f) Black wire to Bottom (-) Rail col 15 -->
+                            <line x1="328" y1="202" x2="328" y2="347" stroke="#1e293b" stroke-width="4"/>
+
+                            <!-- Transistor Collector (C, col 13 f) Green wire to LED Cathode (col 22 f) -->
+                            <path d="M 292 202 C 292 227, 304 229, 340 229 L 424 229 C 452 229, 456 227, 456 202" stroke="#16a34a" stroke-width="4.5"/>
+                        </g>
+
+                        <!-- ================== ELECTRONIC COMPONENTS ================== -->
+
+                        <!-- R1: Pull-Up Resistor (Column 7, adjustable) -->
+                        <g id="component-r1">
+                            <line x1="186" y1="134" x2="186" y2="202" stroke="#94a3b8" stroke-width="3" stroke-linecap="round"/>
+                            <rect x="176" y="146" width="20" height="44" rx="8" fill="url(#resistor-body)" stroke="#8c6d46" stroke-width="1"/>
+                            <rect id="r1-band1" x="176" y="154" width="20" height="5" fill="#78350f"/>
+                            <rect id="r1-band2" x="176" y="163" width="20" height="5" fill="#0f172a"/>
+                            <rect id="r1-band3" x="176" y="172" width="20" height="5" fill="#ea580c"/>
+                            <rect x="176" y="181" width="20" height="3.5" fill="#eab308"/>
+                        </g>
+
+                        <!-- R2: LED Current-Limiting Resistor (330Ω) -->
+                        <g id="component-r2">
+                            <line x1="474" y1="95" x2="474" y2="163" stroke="#94a3b8" stroke-width="3" stroke-linecap="round"/>
+                            <rect x="464" y="111" width="20" height="42" rx="8" fill="url(#resistor-body)" stroke="#8c6d46" stroke-width="1"/>
+                            <rect x="464" y="118" width="20" height="5" fill="#ea580c"/>
+                            <rect x="464" y="127" width="20" height="5" fill="#ea580c"/>
+                            <rect x="464" y="136" width="20" height="5" fill="#78350f"/>
+                            <rect x="464" y="145" width="20" height="3.5" fill="#eab308"/>
+                        </g>
+
+                        <!-- LDR: Photoresistor -->
+                        <g id="component-ldr" transform="translate(186, 263)">
+                            <line x1="-1" y1="0" x2="-1" y2="30" stroke="#94a3b8" stroke-width="2.5"/>
+                            <line x1="18" y1="0" x2="18" y2="26" stroke="#94a3b8" stroke-width="2.5"/>
+                            <circle id="ldr-sun-glow" cx="8" cy="-4" r="28" fill="url(#sun-glow)" opacity="0.75"/>
+                            <circle cx="8" cy="-4" r="19" fill="#d97706" stroke="#92400e" stroke-width="1.5"/>
+                            <circle cx="8" cy="-4" r="15.5" fill="#fef3c7" stroke="#b45309" stroke-width="1"/>
+                            <!-- Serpentine Cadmium-Sulfide Track -->
+                            <path d="M -3 -11 L 19 -11 C 21 -11, 21 -7, 19 -7 L -3 -7 C -5 -7, -5 -3, -3 -3 L 19 -3 C 21 -3, 21 1, 19 1 L -3 1 C -5 1, -5 5, -3 5 L 19 5"
+                                  fill="none" stroke="#b45309" stroke-width="2.2" stroke-linecap="round"/>
+                            <g id="ldr-shadow-overlay" opacity="0">
+                                <circle cx="8" cy="-4" r="23" fill="#0f172a" opacity="0.78"/>
+                                <text x="8" y="1" font-family="Inter" font-size="14" text-anchor="middle">🌑</text>
+                            </g>
+                        </g>
+
+                        <!-- NPN Transistor (TO-92 Package labeled 'N', C-B-E pinout) -->
+                        <g id="component-npn">
+                            <path d="M 296 165 L 296 187 L 292 202" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round"/>
+                            <path d="M 310 165 L 310 202" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round"/>
+                            <path d="M 324 165 L 324 187 L 328 202" fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round"/>
+                            <rect x="286" y="129" width="48" height="44" rx="10" fill="#27272a" stroke="#18181b" stroke-width="1.5"/>
+                            <rect x="289" y="132" width="42" height="10" rx="5" fill="#3f3f46" opacity="0.6"/>
+                            <text x="310" y="157" font-family="Inter" font-size="21" font-weight="700" fill="#f8fafc" text-anchor="middle">N</text>
+                            <text x="296" y="170" font-family="JetBrains Mono" font-size="8" font-weight="600" fill="#a1a1aa" text-anchor="middle">C</text>
+                            <text x="310" y="170" font-family="JetBrains Mono" font-size="8" font-weight="600" fill="#a1a1aa" text-anchor="middle">B</text>
+                            <text x="324" y="170" font-family="JetBrains Mono" font-size="8" font-weight="600" fill="#a1a1aa" text-anchor="middle">E</text>
+                        </g>
+
+                        <!-- Red 5mm LED -->
+                        <g id="component-led">
+                            <path d="M 458 179 L 456 202" stroke="#94a3b8" stroke-width="3" stroke-linecap="round"/>
+                            <path d="M 472 179 L 474 202" stroke="#94a3b8" stroke-width="3" stroke-linecap="round"/>
+                            <circle id="led-halo" cx="465" cy="160" r="56" fill="url(#led-glow-grad)" opacity="0"/>
+                            <path id="led-dome" d="M 450 173 L 450 157 A 15 15 0 0 1 480 157 L 480 173 Z" fill="#9ca3af" stroke="#64748b" stroke-width="1.2"/>
+                            <rect id="led-rim" x="447" y="171" width="36" height="8" rx="3" fill="#6b7280" stroke="#475569" stroke-width="1"/>
+                            <path d="M 456 161 A 9 9 0 0 1 464 147" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity="0.65"/>
+                        </g>
+
+                        <!-- ================== ANIMATED CURRENT FLOW OVERLAYS ================== -->
+                        <g id="current-flows">
+                            <path id="flow-supply-pos" class="current-path" d="M 702 209 C 668 209, 646 131, 594 95 L 186 95" stroke="#fde047" stroke-width="4"/>
+                            <path id="flow-supply-neg" class="current-path" d="M 328 347 L 594 347 C 646 305, 668 231, 702 231" stroke="#f59e0b" stroke-width="4"/>
+                            <path id="flow-r1" class="current-path" d="M 186 95 L 186 202 L 186 238" stroke="#fbbf24" stroke-width="3"/>
+                            <path id="flow-ldr" class="current-path" d="M 186 238 L 186 314 L 204 314 L 204 347 L 594 347" stroke="#38bdf8" stroke-width="3"/>
+                            <path id="flow-base" class="current-path" d="M 186 212 L 310 202" stroke="#fb923c" stroke-width="3.5"/>
+                            <path id="flow-led" class="current-path" d="M 474 95 L 474 163 L 472 202 M 456 202 C 456 227, 452 229, 424 229 L 340 229 C 304 229, 292 227, 292 202 L 328 202 L 328 347" stroke="#fef08a" stroke-width="4"/>
+                        </g>
+
+                        <!-- ================== COMPONENT LABELS ================== -->
+                        <g id="circuit-labels" font-family="JetBrains Mono" font-size="10.5" font-weight="600">
+                            <rect x="88" y="153" width="76" height="22" rx="4" fill="#0f172a" opacity="0.86"/>
+                            <text id="label-r1-val" x="126" y="168" fill="#fde047" text-anchor="middle">R1: 10kΩ</text>
+
+                            <rect x="86" y="257" width="78" height="22" rx="4" fill="#0f172a" opacity="0.86"/>
+                            <text x="125" y="272" fill="#38bdf8" text-anchor="middle">LDR Sensor</text>
+
+                            <rect x="198" y="175" width="76" height="20" rx="4" fill="#7c2d12" opacity="0.92"/>
+                            <text id="label-vb-badge" x="236" y="189" fill="#fed7aa" text-anchor="middle">V_B: 0.42V</text>
+
+                            <rect x="272" y="103" width="76" height="20" rx="4" fill="#0f172a" opacity="0.86"/>
+                            <text x="310" y="117" fill="#e2e8f0" text-anchor="middle">NPN (C-B-E)</text>
+
+                            <rect x="492" y="121" width="72" height="22" rx="4" fill="#0f172a" opacity="0.86"/>
+                            <text x="528" y="136" fill="#fde047" text-anchor="middle">R2: 330Ω</text>
+
+                            <rect x="490" y="157" width="60" height="20" rx="4" fill="#7f1d1d" opacity="0.9"/>
+                            <text x="520" y="171" fill="#fecaca" text-anchor="middle">Red LED</text>
+                        </g>
+                    </svg>
+
+                    <!-- Reliable CSS Dark-Room Overlay with Spotlight Cutout around LED -->
+                    <div id="dark-room-overlay"></div>
+                    <!-- Layered Red-White Local Light Pool around LED -->
+                    <div id="led-spotlight-glow"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Telemetry Cards Row -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+            <div class="rounded-xl bg-slate-900 border border-slate-800 p-4 flex flex-col justify-between">
+                <span class="text-[11px] font-medium uppercase tracking-wider text-slate-400">LDR Resistance</span>
+                <div class="mt-1.5 flex items-baseline gap-1">
+                    <span id="readout-rldr" class="font-mono text-2xl font-bold text-sky-400">1.2</span>
+                    <span id="readout-rldr-unit" class="font-mono text-xs text-slate-400">kΩ</span>
+                </div>
+                <span class="mt-1 text-[11px] text-slate-500">Lower in bright light</span>
+            </div>
+
+            <div class="rounded-xl bg-slate-900 border border-slate-800 p-4 flex flex-col justify-between">
+                <span class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Base Voltage (V<sub>B</sub>)</span>
+                <div class="mt-1.5 flex items-baseline gap-1">
+                    <span id="readout-vb" class="font-mono text-2xl font-bold text-amber-400">0.45</span>
+                    <span class="font-mono text-xs text-slate-400">V</span>
+                </div>
+                <span id="readout-vb-hint" class="mt-1 text-[11px] text-slate-500">Threshold: 0.70V</span>
+            </div>
+
+            <div class="rounded-xl bg-slate-900 border border-slate-800 p-4 flex flex-col justify-between">
+                <span class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Transistor State</span>
+                <div class="mt-1.5">
+                    <span id="readout-state-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold font-mono bg-slate-800 text-slate-300 border border-slate-700">
+                        OFF (CUTOFF)
+                    </span>
+                </div>
+                <span id="readout-state-hint" class="mt-1 text-[11px] text-slate-500">Switch is open</span>
+            </div>
+
+            <div class="rounded-xl bg-slate-900 border border-slate-800 p-4 flex flex-col justify-between">
+                <span class="text-[11px] font-medium uppercase tracking-wider text-slate-400">LED Current</span>
+                <div class="mt-1.5 flex items-baseline gap-1">
+                    <span id="readout-iled" class="font-mono text-2xl font-bold text-red-400">0.0</span>
+                    <span class="font-mono text-xs text-slate-400">mA</span>
+                </div>
+                <div class="mt-2 w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                    <div id="readout-led-bar" class="h-full bg-gradient-to-r from-red-600 to-rose-400 transition-all duration-150" style="width: 0%"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom Interactive Control Panel -->
+        <section class="rounded-2xl bg-slate-900 border border-slate-800 p-5 shadow-xl grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
+
+            <!-- Ambient Light Control -->
+            <div class="flex flex-col gap-2.5">
+                <div class="flex items-center justify-between">
+                    <label for="slider-light" class="text-sm font-semibold text-slate-200">Ambient Light</label>
+                    <span id="val-light" class="font-mono text-sm font-bold text-amber-300">85%</span>
+                </div>
+                <input id="slider-light" type="range" min="0" max="100" value="85" class="w-full light-slider">
+                <div class="flex justify-between text-[11px] text-slate-400">
+                    <span>🌑 Pitch Dark</span>
+                    <span>🌆 Dusk</span>
+                    <span>☀️ Bright</span>
+                </div>
+                <button id="btn-cover" type="button"
+                    class="mt-1 w-full py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wide flex items-center justify-center gap-2 border transition-all bg-indigo-600/20 border-indigo-500/50 text-indigo-300 hover:bg-indigo-600/35 active:scale-[0.98]">
+                    <span>👆</span>
+                    <span id="cover-btn-text">Cover Sensor (Toggle Dark)</span>
+                </button>
+            </div>
+
+            <!-- Pull-Up Resistor R1 Control -->
+            <div class="flex flex-col gap-2.5">
+                <div class="flex items-center justify-between">
+                    <label for="slider-r1" class="text-sm font-semibold text-slate-200">Pull-Up Resistor R1</label>
+                    <span id="val-r1" class="font-mono text-sm font-bold text-sky-300">10 kΩ</span>
+                </div>
+                <input id="slider-r1" type="range" min="1" max="100" value="10" class="w-full">
+                <p class="text-[11px] text-slate-400 leading-relaxed">
+                    Higher <strong class="text-slate-200">R1</strong> requires a darker room to turn the LED ON. Lower <strong class="text-slate-200">R1</strong> triggers earlier at dusk.
+                </p>
+                <div class="grid grid-cols-3 gap-2 pt-1">
+                    <button type="button" data-light="0" class="preset-btn py-1.5 rounded-lg text-[11px] font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">Dark 0%</button>
+                    <button type="button" data-light="35" class="preset-btn py-1.5 rounded-lg text-[11px] font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">Dusk 35%</button>
+                    <button type="button" data-light="100" class="preset-btn py-1.5 rounded-lg text-[11px] font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">Bright 100%</button>
+                </div>
+            </div>
+
+            <!-- Display Toggles -->
+            <div class="flex flex-col gap-3">
+                <span class="text-sm font-semibold text-slate-200">Display Options</span>
+                <label class="flex items-center justify-between cursor-pointer select-none p-2.5 rounded-lg bg-slate-800/60 border border-slate-800 hover:border-slate-700">
+                    <span class="text-xs sm:text-sm text-slate-300 font-medium">Current Flow Animation</span>
+                    <input id="toggle-flow" type="checkbox" checked class="w-4 h-4 accent-amber-500 rounded cursor-pointer">
+                </label>
+                <label class="flex items-center justify-between cursor-pointer select-none p-2.5 rounded-lg bg-slate-800/60 border border-slate-800 hover:border-slate-700">
+                    <span class="text-xs sm:text-sm text-slate-300 font-medium">Component Labels</span>
+                    <input id="toggle-labels" type="checkbox" checked class="w-4 h-4 accent-sky-500 rounded cursor-pointer">
+                </label>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        (function () {
+            'use strict';
+
+            // 1. Populate Breadboard Holes & Column Numbers cleanly
+            const holesGroup = document.getElementById('breadboard-holes');
+            const SVG_NS = 'http://www.w3.org/2000/svg';
+
+            function createEl(tag, attrs) {
+                const el = document.createElementNS(SVG_NS, tag);
+                for (const [k, v] of Object.entries(attrs)) {
+                    el.setAttribute(k, v);
+                }
+                return el;
+            }
+
+            const startX = 78;
+            const stepX = 18;
+            const topRailY = [78, 95];
+            const botRailY = [347, 364];
+            const topRowsY = [134, 151, 168, 185, 202]; // j, i, h, g, f
+            const botRowsY = [238, 255, 272, 289, 306]; // e, d, c, b, a
+
+            for (let col = 0; col < 30; col++) {
+                const x = startX + col * stepX;
+
+                topRailY.forEach(y => {
+                    holesGroup.appendChild(createEl('circle', { cx: x, cy: y, r: 2.3, fill: '#334155' }));
+                    holesGroup.appendChild(createEl('circle', { cx: x, cy: y, r: 1.4, fill: '#0f172a' }));
+                });
+                botRailY.forEach(y => {
+                    holesGroup.appendChild(createEl('circle', { cx: x, cy: y, r: 2.3, fill: '#334155' }));
+                    holesGroup.appendChild(createEl('circle', { cx: x, cy: y, r: 1.4, fill: '#0f172a' }));
+                });
+                topRowsY.forEach(y => {
+                    holesGroup.appendChild(createEl('rect', { x: x - 2.4, y: y - 2.4, width: 4.8, height: 4.8, rx: 1, fill: '#1e293b' }));
+                });
+                botRowsY.forEach(y => {
+                    holesGroup.appendChild(createEl('rect', { x: x - 2.4, y: y - 2.4, width: 4.8, height: 4.8, rx: 1, fill: '#1e293b' }));
+                });
+
+                const num = col + 1;
+                if (num === 1 || num % 5 === 0) {
+                    const tTop = createEl('text', {
+                        x, y: 123, 'font-family': 'JetBrains Mono', 'font-size': '8.5',
+                        'font-weight': '600', fill: '#64748b', 'text-anchor': 'middle'
+                    });
+                    tTop.textContent = num;
+                    holesGroup.appendChild(tTop);
+
+                    const tBot = createEl('text', {
+                        x, y: 319, 'font-family': 'JetBrains Mono', 'font-size': '8.5',
+                        'font-weight': '600', fill: '#64748b', 'text-anchor': 'middle'
+                    });
+                    tBot.textContent = num;
+                    holesGroup.appendChild(tBot);
+                }
+            }
+
+            // 2. State & DOM Elements
+            const state = {
+                powerOn: true,
+                ambientLight: 85,
+                savedLightBeforeCover: 85,
+                isCovered: false,
+                r1kOhm: 10,
+                showFlow: true,
+                showLabels: true
+            };
+
+            const el = {
+                btnPower: document.getElementById('btn-power'),
+                powerDot: document.getElementById('power-dot'),
+                powerLabel: document.getElementById('power-label'),
+                sliderLight: document.getElementById('slider-light'),
+                valLight: document.getElementById('val-light'),
+                btnCover: document.getElementById('btn-cover'),
+                coverBtnText: document.getElementById('cover-btn-text'),
+                sliderR1: document.getElementById('slider-r1'),
+                valR1: document.getElementById('val-r1'),
+                toggleFlow: document.getElementById('toggle-flow'),
+                toggleLabels: document.getElementById('toggle-labels'),
+
+                darkRoomOverlay: document.getElementById('dark-room-overlay'),
+                ledSpotlightGlow: document.getElementById('led-spotlight-glow'),
+                ldrShadow: document.getElementById('ldr-shadow-overlay'),
+                ldrSunGlow: document.getElementById('ldr-sun-glow'),
+                ledHalo: document.getElementById('led-halo'),
+                ledDome: document.getElementById('led-dome'),
+                ledRim: document.getElementById('led-rim'),
+                labelsGroup: document.getElementById('circuit-labels'),
+                labelR1: document.getElementById('label-r1-val'),
+                labelVb: document.getElementById('label-vb-badge'),
+                r1Band1: document.getElementById('r1-band1'),
+                r1Band2: document.getElementById('r1-band2'),
+                r1Band3: document.getElementById('r1-band3'),
+
+                flowSupplyPos: document.getElementById('flow-supply-pos'),
+                flowSupplyNeg: document.getElementById('flow-supply-neg'),
+                flowR1: document.getElementById('flow-r1'),
+                flowLdr: document.getElementById('flow-ldr'),
+                flowBase: document.getElementById('flow-base'),
+                flowLed: document.getElementById('flow-led'),
+
+                roomStatusIcon: document.getElementById('room-status-icon'),
+                roomStatusText: document.getElementById('room-status-text'),
+                readoutRldr: document.getElementById('readout-rldr'),
+                readoutRldrUnit: document.getElementById('readout-rldr-unit'),
+                readoutVb: document.getElementById('readout-vb'),
+                readoutVbHint: document.getElementById('readout-vb-hint'),
+                readoutStateBadge: document.getElementById('readout-state-badge'),
+                readoutStateHint: document.getElementById('readout-state-hint'),
+                readoutIled: document.getElementById('readout-iled'),
+                readoutLedBar: document.getElementById('readout-led-bar')
+            };
+
+            const digitColors = ['#0f172a', '#78350f', '#dc2626', '#ea580c', '#eab308', '#16a34a', '#2563eb', '#7c3aed', '#64748b', '#f8fafc'];
+            function updateR1Bands(kOhm) {
+                const str = String(kOhm * 1000);
+                const d1 = parseInt(str[0], 10);
+                const d2 = parseInt(str[1], 10);
+                const zeros = str.length - 2;
+                el.r1Band1.setAttribute('fill', digitColors[d1] || '#78350f');
+                el.r1Band2.setAttribute('fill', digitColors[d2] || '#0f172a');
+                el.r1Band3.setAttribute('fill', digitColors[zeros] || '#ea580c');
+            }
+
+            // 3. Simulation Engine
+            function simulate() {
+                const VCC = state.powerOn ? 9.0 : 0.0;
+                const R2 = 330;
+                const R1 = state.r1kOhm * 1000;
+                const V_LED_FWD = 2.0;
+                const V_BE_ON = 0.70;
+                const V_BE_START = 0.55;
+
+                const lightFrac = state.ambientLight / 100;
+                const rLdr = Math.round(150000 * Math.pow(0.003, lightFrac));
+                const vDivider = VCC * (rLdr / (R1 + rLdr));
+                const vBase = state.powerOn ? Math.min(vDivider, 0.78) : 0.0;
+
+                let transistorState = 'OFF (CUTOFF)';
+                let stateHint = 'Switch is open';
+                let ledBrightness = 0;
+                let iLedMa = 0;
+                const maxILedMa = ((VCC - V_LED_FWD - 0.15) / R2) * 1000;
+
+                if (!state.powerOn) {
+                    transistorState = 'NO POWER';
+                    stateHint = '9V battery is OFF';
+                } else if (vDivider < V_BE_START) {
+                    transistorState = 'OFF (CUTOFF)';
+                    stateHint = 'Base below 0.55V';
+                } else if (vDivider < V_BE_ON + 0.18) {
+                    transistorState = 'ACTIVE';
+                    stateHint = 'Transitioning ON';
+                    ledBrightness = Math.max(0.08, Math.min(0.95, (vDivider - V_BE_START) / (V_BE_ON + 0.18 - V_BE_START)));
+                    iLedMa = maxILedMa * ledBrightness;
+                } else {
+                    transistorState = 'ON (SATURATED)';
+                    stateHint = 'Switch closed • Full flow';
+                    ledBrightness = 1.0;
+                    iLedMa = maxILedMa;
+                }
+
+                // Update Readouts
+                el.valLight.textContent = `${state.ambientLight}%`;
+                el.valR1.textContent = `${state.r1kOhm} kΩ`;
+                el.labelR1.textContent = `R1: ${state.r1kOhm}kΩ`;
+                el.labelVb.textContent = `V_B: ${vBase.toFixed(2)}V`;
+                updateR1Bands(state.r1kOhm);
+
+                if (state.ambientLight < 25) {
+                    el.roomStatusIcon.textContent = '🌙';
+                    el.roomStatusText.textContent = `Dark Room (${state.ambientLight}%)`;
+                } else if (state.ambientLight < 60) {
+                    el.roomStatusIcon.textContent = '🌆';
+                    el.roomStatusText.textContent = `Dusk (${state.ambientLight}%)`;
+                } else {
+                    el.roomStatusIcon.textContent = '☀️';
+                    el.roomStatusText.textContent = `Bright Room (${state.ambientLight}%)`;
+                }
+
+                if (rLdr >= 1000) {
+                    el.readoutRldr.textContent = (rLdr / 1000).toFixed(1);
+                    el.readoutRldrUnit.textContent = 'kΩ';
+                } else {
+                    el.readoutRldr.textContent = rLdr;
+                    el.readoutRldrUnit.textContent = 'Ω';
+                }
+
+                el.readoutVb.textContent = vBase.toFixed(2);
+                el.readoutVbHint.textContent = state.powerOn
+                    ? (vDivider >= V_BE_ON ? 'Above 0.70V (ON)' : 'Below 0.70V (OFF)')
+                    : 'Battery disconnected';
+
+                el.readoutStateBadge.textContent = transistorState;
+                el.readoutStateHint.textContent = stateHint;
+                if (!state.powerOn || transistorState.startsWith('OFF')) {
+                    el.readoutStateBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold font-mono bg-slate-800 text-slate-300 border border-slate-700';
+                } else if (transistorState === 'ACTIVE') {
+                    el.readoutStateBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold font-mono bg-amber-500/20 text-amber-300 border border-amber-500/40';
+                } else {
+                    el.readoutStateBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+                }
+
+                el.readoutIled.textContent = iLedMa.toFixed(1);
+                el.readoutLedBar.style.width = `${Math.round(ledBrightness * 100)}%`;
+
+                // CSS Dark-Room Overlay with Spotlight Cutout centered directly on the LED (48.44%, 35.23%)
+                const darknessAlpha = (1 - lightFrac) * 0.88;
+                if (darknessAlpha <= 0.01) {
+                    el.darkRoomOverlay.style.background = 'none';
+                } else if (ledBrightness > 0.05) {
+                    const innerAlpha = Math.max(0, darknessAlpha * (1 - ledBrightness * 0.96)).toFixed(3);
+                    const midAlpha = (darknessAlpha * 0.45).toFixed(3);
+                    const outerAlpha = darknessAlpha.toFixed(3);
+                    el.darkRoomOverlay.style.background =
+                        `radial-gradient(circle at 48.44% 35.23%, rgba(2,6,23,${innerAlpha}) 0%, rgba(2,6,23,${midAlpha}) 16%, rgba(2,6,23,${outerAlpha}) 36%)`;
+                } else {
+                    el.darkRoomOverlay.style.background = `rgba(2, 6, 23, ${darknessAlpha.toFixed(3)})`;
+                }
+
+                // Bright LED Local Spotlight Glow
+                el.ledSpotlightGlow.style.opacity = (ledBrightness * (0.45 + (1 - lightFrac) * 0.55)).toFixed(2);
+                el.ledSpotlightGlow.style.transform = `translate(-50%, -50%) scale(${0.8 + ledBrightness * 0.3})`;
+
+                // LDR visual states
+                el.ldrSunGlow.setAttribute('opacity', (lightFrac * 0.85).toFixed(2));
+                el.ldrShadow.setAttribute('opacity', state.isCovered ? '1' : '0');
+
+                // Red LED dome & inner halo
+                el.ledHalo.setAttribute('opacity', (ledBrightness * 0.95).toFixed(2));
+                if (ledBrightness > 0.05) {
+                    el.ledDome.setAttribute('fill', ledBrightness > 0.65 ? '#ff3b3b' : '#ef4444');
+                    el.ledDome.setAttribute('stroke', '#fecaca');
+                    el.ledRim.setAttribute('fill', '#dc2626');
+                } else {
+                    el.ledDome.setAttribute('fill', '#9ca3af');
+                    el.ledDome.setAttribute('stroke', '#64748b');
+                    el.ledRim.setAttribute('fill', '#6b7280');
+                }
+
+                el.labelsGroup.style.display = state.showLabels ? 'block' : 'none';
+
+                // Current Flow Animations
+                const allFlows = [el.flowSupplyPos, el.flowSupplyNeg, el.flowR1, el.flowLdr, el.flowBase, el.flowLed];
+                allFlows.forEach(p => p.classList.toggle('paused', !state.showFlow || !state.powerOn));
+
+                if (state.showFlow && state.powerOn) {
+                    el.flowR1.style.setProperty('--flow-opacity', (0.35 + lightFrac * 0.55).toFixed(2));
+                    el.flowR1.style.setProperty('--flow-speed', `${1.6 - lightFrac * 0.8}s`);
+
+                    el.flowLdr.style.setProperty('--flow-opacity', (0.15 + lightFrac * 0.8).toFixed(2));
+                    el.flowLdr.style.setProperty('--flow-speed', `${1.8 - lightFrac * 1.1}s`);
+
+                    el.flowBase.style.setProperty('--flow-opacity', (ledBrightness * 0.9).toFixed(2));
+                    el.flowBase.style.setProperty('--flow-speed', '0.9s');
+
+                    el.flowLed.style.setProperty('--flow-opacity', ledBrightness.toFixed(2));
+                    el.flowLed.style.setProperty('--flow-speed', `${Math.max(0.38, 1.1 - ledBrightness * 0.65)}s`);
+
+                    el.flowSupplyPos.style.setProperty('--flow-opacity', (0.25 + ledBrightness * 0.75).toFixed(2));
+                    el.flowSupplyPos.style.setProperty('--flow-speed', `${Math.max(0.45, 1.4 - ledBrightness * 0.85)}s`);
+
+                    el.flowSupplyNeg.style.setProperty('--flow-opacity', (0.25 + ledBrightness * 0.75).toFixed(2));
+                    el.flowSupplyNeg.style.setProperty('--flow-speed', `${Math.max(0.45, 1.4 - ledBrightness * 0.85)}s`);
+                }
+            }
+
+            // 4. Event Listeners
+            el.sliderLight.addEventListener('input', (e) => {
+                state.ambientLight = parseInt(e.target.value, 10);
+                state.isCovered = state.ambientLight === 0;
+                updateCoverButtonUI();
+                simulate();
+            });
+
+            document.querySelectorAll('.preset-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const val = parseInt(btn.getAttribute('data-light'), 10);
+                    state.ambientLight = val;
+                    state.isCovered = val === 0;
+                    el.sliderLight.value = val;
+                    updateCoverButtonUI();
+                    simulate();
+                });
+            });
+
+            function updateCoverButtonUI() {
+                if (state.isCovered) {
+                    el.coverBtnText.textContent = 'Uncover Sensor (Restore Light)';
+                    el.btnCover.className = 'mt-1 w-full py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wide flex items-center justify-center gap-2 border transition-all bg-amber-500/20 border-amber-500/60 text-amber-300 hover:bg-amber-500/30 active:scale-[0.98]';
+                } else {
+                    el.coverBtnText.textContent = 'Cover Sensor (Toggle Dark)';
+                    el.btnCover.className = 'mt-1 w-full py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wide flex items-center justify-center gap-2 border transition-all bg-indigo-600/20 border-indigo-500/50 text-indigo-300 hover:bg-indigo-600/35 active:scale-[0.98]';
+                }
+            }
+
+            el.btnCover.addEventListener('click', () => {
+                if (!state.isCovered) {
+                    state.savedLightBeforeCover = state.ambientLight > 15 ? state.ambientLight : 85;
+                    state.isCovered = true;
+                    state.ambientLight = 0;
+                    el.sliderLight.value = 0;
+                } else {
+                    state.isCovered = false;
+                    state.ambientLight = state.savedLightBeforeCover;
+                    el.sliderLight.value = state.ambientLight;
+                }
+                updateCoverButtonUI();
+                simulate();
+            });
+
+            el.sliderR1.addEventListener('input', (e) => {
+                state.r1kOhm = parseInt(e.target.value, 10);
+                simulate();
+            });
+
+            el.btnPower.addEventListener('click', () => {
+                state.powerOn = !state.powerOn;
+                if (state.powerOn) {
+                    el.btnPower.className = 'flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-all bg-emerald-500/15 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/25 active:scale-95';
+                    el.powerDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]';
+                    el.powerLabel.textContent = '9V BATTERY: ON';
+                } else {
+                    el.btnPower.className = 'flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-all bg-slate-800 border-slate-700 text-slate-400 hover:bg-slate-700 active:scale-95';
+                    el.powerDot.className = 'w-2.5 h-2.5 rounded-full bg-slate-500';
+                    el.powerLabel.textContent = '9V BATTERY: OFF';
+                }
+                simulate();
+            });
+
+            el.toggleFlow.addEventListener('change', (e) => {
+                state.showFlow = e.target.checked;
+                simulate();
+            });
+
+            el.toggleLabels.addEventListener('change', (e) => {
+                state.showLabels = e.target.checked;
+                simulate();
+            });
+
+            // Initialize on load
+            simulate();
+        })();
+    </script>
+</body>
+</html>
